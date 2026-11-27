@@ -1,0 +1,64 @@
+name: Verify OpenOCD on macOS
+on:
+  push:
+    branches:
+      - verify/openocd-macos
+permissions:
+  contents: read
+jobs:
+  build-openocd:
+    if: github.repository == 'sasataku/scobc-a1-sample'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: sample
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          sw_vers
+          uname -m
+          python -m pip install west
+          brew install autoconf automake libtool pkgconf libusb libftdi hidapi texinfo
+          echo "$(brew --prefix texinfo)/bin" >> "$GITHUB_PATH"
+      - name: Create the OpenOCD west workspace
+        run: |
+          mkdir -p workspace/sample/scripts
+          cp sample/scripts/build-openocd.sh workspace/sample/scripts/
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          manifest = yaml.safe_load(Path('sample/west.yml').read_text())
+          project = next(project for project in manifest['manifest']['projects'] if project['name'] == 'openocd')
+          Path('workspace/sample/west.yml').write_text(yaml.safe_dump({'manifest': {'projects': [project]}}))
+          PY
+          cd workspace/sample
+          west init -l .
+          west update
+      - name: Build and verify OpenOCD
+        working-directory: workspace/sample
+        run: |
+          ./scripts/build-openocd.sh
+          openocd="$(west list openocd -f '{abspath}')/bin/openocd"
+          "$openocd" --version
+          "$openocd" -c 'adapter list' -c shutdown
+      - name: Verify A1 flash bank registration
+        working-directory: workspace/sample
+        run: |
+          support="$RUNNER_TEMP/a1-support"
+          mkdir -p "$support"
+          zephyr_support="https://raw.githubusercontent.com/spacecubics/zephyr/998d940ad6c6bb7540c6f6d5e48bbf6e8ec7ba51/boards/sc/scobc_a1/support"
+          for config in scobc-a1.cfg ft4232h.cfg akizuki-m-02990.cfg; do
+            curl -fsSL "$zephyr_support/$config" -o "$support/$config"
+          done
+          openocd="$(west list openocd -f '{abspath}')/bin/openocd"
+          for interface in FT4232H FT2232D FT232R CMSIS-DAP; do
+            echo "Checking $interface"
+            output=$(OPENOCD_INTERFACE="$interface" "$openocd" -s "$support" -f "$support/scobc-a1.cfg" -c 'flash banks' -c shutdown 2>&1)
+            printf '%s\n' "$output"
+            grep -F 'sc_flash (scqspi)' <<< "$output"
+          done
