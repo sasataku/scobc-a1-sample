@@ -1,7 +1,6 @@
 name: Simple Build Test
 
 on:
-  push:
   pull_request:
   schedule:
     - cron: '0 21 * * *' # Run it every day at 9pm UTC

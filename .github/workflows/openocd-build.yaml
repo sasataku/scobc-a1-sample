@@ -2,6 +2,9 @@ name: OpenOCD Build Test
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - verify/openocd-build-test
 
 permissions:
   contents: read
